@@ -1,0 +1,3 @@
+ALTER TABLE accounts RENAME COLUMN name TO name_en;
+
+ALTER TABLE accounts ADD COLUMN name_ka VARCHAR(255) NOT NULL;
