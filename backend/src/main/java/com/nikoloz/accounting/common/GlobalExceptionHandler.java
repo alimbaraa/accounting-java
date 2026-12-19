@@ -8,6 +8,7 @@ import com.nikoloz.accounting.auth.InvalidCredentialsException;
 import com.nikoloz.accounting.journal.InvalidJournalEntryException;
 import com.nikoloz.accounting.journal.JournalEntryConflictException;
 import com.nikoloz.accounting.journal.JournalEntryNotFoundException;
+import com.nikoloz.accounting.report.InvalidReportPeriodException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -61,6 +62,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(JournalEntryConflictException.class)
     public ProblemDetail handleJournalEntryConflict(JournalEntryConflictException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    // NEW (reports): "from" is after "to".
+    @ExceptionHandler(InvalidReportPeriodException.class)
+    public ProblemDetail handleInvalidReportPeriod(InvalidReportPeriodException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

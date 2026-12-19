@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "Accounting-java - Journal entries",
+    "name": "Accounting-java - API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Journal entry requests. Run them in order (or with the Collection Runner): 1 logs in and saves the token, 2 finds the account ids, the rest use them."
+    "description": "Run a folder in order with the Collection Runner. Each folder starts by logging in and finding the account ids it needs. 'Journal entries' checks the posting rules; 'Reports' checks that the trial balance, ledger, income statement and balance sheet agree with each other."
   },
   "auth": {
     "type": "bearer",
@@ -26,7 +26,8 @@
           "const now = new Date();",
           "const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);",
           "pm.collectionVariables.set('today', fmt(now));",
-          "pm.collectionVariables.set('tomorrow', fmt(tomorrow));"
+          "pm.collectionVariables.set('tomorrow', fmt(tomorrow));",
+          "pm.collectionVariables.set('monthStart', fmt(new Date(now.getFullYear(), now.getMonth(), 1)));"
         ]
       }
     }
@@ -66,6 +67,30 @@
     },
     {
       "key": "reversalId",
+      "value": ""
+    },
+    {
+      "key": "tbCashBalance",
+      "value": ""
+    },
+    {
+      "key": "tb1000Balance",
+      "value": ""
+    },
+    {
+      "key": "netProfit",
+      "value": ""
+    },
+    {
+      "key": "reportCashId",
+      "value": ""
+    },
+    {
+      "key": "reportAssetsId",
+      "value": ""
+    },
+    {
+      "key": "monthStart",
       "value": ""
     }
   ],
@@ -622,6 +647,526 @@
                 "exec": [
                   "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
                   "pm.test(\"explains why\", () => pm.expect(pm.response.json().detail).to.include(\"already has journal entries\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "item": [
+        {
+          "name": "1. Login (saves token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/auth/login",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nikoloz@test.com\",\n  \"password\": \"password123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"token\", pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Find account ids (cash leaf, 1000)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/accounts",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "accounts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const accounts = pm.response.json();",
+                  "const isLeaf = a => !accounts.some(c => c.parentId === a.id);",
+                  "// 1110 may have custom sub-accounts, so take the first LEAF under 1110 (same as the journal folder).",
+                  "const cash = accounts.find(a => a.code.startsWith(\"1110\") && isLeaf(a));",
+                  "pm.collectionVariables.set(\"reportCashId\", cash.id);",
+                  "pm.collectionVariables.set(\"reportAssetsId\", accounts.find(a => a.code === \"1000\").id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Trial balance (200, balanced)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/trial-balance",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "trial-balance"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const tb = pm.response.json();",
+                  "pm.test(\"Total debits = total credits\", () => {",
+                  "    pm.expect(tb.balanced).to.eql(true);",
+                  "    pm.expect(money(tb.totalDebit)).to.eql(money(tb.totalCredit));",
+                  "});",
+                  "pm.test(\"Totals are the sum of the LEAF rows\", () => {",
+                  "    const leaves = tb.rows.filter(r => r.leaf);",
+                  "    pm.expect(money(leaves.reduce((s, r) => s + r.debit, 0))).to.eql(money(tb.totalDebit));",
+                  "});",
+                  "pm.test(\"Accounts without lines are hidden\", () => {",
+                  "    tb.rows.forEach(r => pm.expect(r.debit + r.credit).to.be.above(0));",
+                  "});",
+                  "// Saved for the ledger checks below.",
+                  "// An account with no lines is hidden, so its balance is 0.",
+                  "const balanceOf = id => (tb.rows.find(r => r.accountId === Number(id)) || { balance: 0 }).balance;",
+                  "pm.collectionVariables.set(\"tbCashBalance\", balanceOf(pm.collectionVariables.get(\"reportCashId\")));",
+                  "pm.collectionVariables.set(\"tb1000Balance\", balanceOf(pm.collectionVariables.get(\"reportAssetsId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Trial balance - includeZero (200, all accounts)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/trial-balance?includeZero=true",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "trial-balance"
+              ],
+              "query": [
+                {
+                  "key": "includeZero",
+                  "value": "true"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"All accounts are listed (206 seeded + custom ones)\", () => {",
+                  "    pm.expect(pm.response.json().rows.length).to.be.at.least(206);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. General ledger - cash (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/general-ledger?accountId={{reportCashId}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "accountId",
+                  "value": "{{reportCashId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const gl = pm.response.json();",
+                  "pm.test(\"No from date, so the opening balance is 0\", () => pm.expect(money(gl.openingBalance)).to.eql(\"0.00\"));",
+                  "pm.test(\"Last running balance = closing balance\", () => {",
+                  "    const last = gl.lines.length ? gl.lines[gl.lines.length - 1].runningBalance : gl.openingBalance;",
+                  "    pm.expect(money(last)).to.eql(money(gl.closingBalance));",
+                  "});",
+                  "pm.test(\"Closing balance matches the trial balance\", () => {",
+                  "    pm.expect(money(gl.closingBalance)).to.eql(money(pm.collectionVariables.get(\"tbCashBalance\")));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. General ledger - parent 1000 includes sub-accounts (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/general-ledger?accountId={{reportAssetsId}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "accountId",
+                  "value": "{{reportAssetsId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const gl = pm.response.json();",
+                  "pm.test(\"Lines come from sub-accounts, not from 1000 itself\", () => {",
+                  "    pm.expect(gl.lines.length).to.be.above(0);",
+                  "    gl.lines.forEach(l => pm.expect(l.accountCode).to.not.eql(\"1000\"));",
+                  "});",
+                  "pm.test(\"Closing balance matches the trial balance\", () => {",
+                  "    pm.expect(money(gl.closingBalance)).to.eql(money(pm.collectionVariables.get(\"tb1000Balance\")));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. General ledger - this month, opening + movement = closing (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/general-ledger?accountId={{reportCashId}}&from={{monthStart}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "accountId",
+                  "value": "{{reportCashId}}"
+                },
+                {
+                  "key": "from",
+                  "value": "{{monthStart}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const gl = pm.response.json();",
+                  "pm.test(\"opening + debits - credits = closing (cash is an ASSET)\", () => {",
+                  "    pm.expect(money(gl.openingBalance + gl.totalDebit - gl.totalCredit)).to.eql(money(gl.closingBalance));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. General ledger - unknown account (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/general-ledger?accountId=999999",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "accountId",
+                  "value": "999999"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. General ledger - from after to (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/general-ledger?accountId={{reportCashId}}&from=2026-12-31&to=2026-12-01",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "accountId",
+                  "value": "{{reportCashId}}"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-12-31"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-01"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Explains the problem\", () => pm.expect(pm.response.json().detail).to.include(\"must not be after\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Income statement (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/income-statement",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "income-statement"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const is = pm.response.json();",
+                  "pm.test(\"Sections are 6000, 7000, 8000, 9000\", () => {",
+                  "    pm.expect(is.sections.map(s => s.code)).to.eql([\"6000\", \"7000\", \"8000\", \"9000\"]);",
+                  "});",
+                  "pm.test(\"Net profit = income - expenses\", () => {",
+                  "    pm.expect(money(is.totalIncome - is.totalExpenses)).to.eql(money(is.netProfit));",
+                  "});",
+                  "pm.collectionVariables.set(\"netProfit\", is.netProfit);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Balance sheet (200, balanced)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/balance-sheet",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "balance-sheet"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const money = x => Number(x).toFixed(2);   // compare amounts as \"123.45\" text",
+                  "const bs = pm.response.json();",
+                  "pm.test(\"Assets = Liabilities + Equity\", () => {",
+                  "    pm.expect(bs.balanced).to.eql(true);",
+                  "    pm.expect(money(bs.totalAssets)).to.eql(money(bs.totalLiabilitiesAndEquity));",
+                  "});",
+                  "pm.test(\"Profit not yet closed = net profit from the income statement\", () => {",
+                  "    pm.expect(money(bs.profitNotYetClosed)).to.eql(money(pm.collectionVariables.get(\"netProfit\")));",
+                  "});",
+                  "pm.test(\"Sections by type\", () => {",
+                  "    pm.expect(bs.assets.map(s => s.code)).to.eql([\"1000\", \"2000\"]);",
+                  "    pm.expect(bs.liabilities.map(s => s.code)).to.eql([\"3000\", \"4000\"]);",
+                  "    pm.expect(bs.equity.map(s => s.code)).to.eql([\"5000\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Balance sheet - no token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/reports/balance-sheet",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "reports",
+                "balance-sheet"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401 Unauthorized\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
