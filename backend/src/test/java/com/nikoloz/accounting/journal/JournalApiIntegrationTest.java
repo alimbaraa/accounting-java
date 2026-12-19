@@ -156,7 +156,73 @@ class JournalApiIntegrationTest {
                 .andExpect(jsonPath("$.length()").value(0));
     }
 
+    @Test
+    void reverseCreatesMirrorEntryOnlyOnce() throws Exception {
+        String token = registerAndLogin();
+        long cash = accountIdByCode(token, "1110");
+        long sales = accountIdByCode(token, "6110");
+        long id = createdId(postEntry(token, TODAY, line(cash, "80", null), line(sales, null, "80")));
+
+        // First reverse: 201, a new entry pointing back to the original, sides swapped.
+        String reversal = reverse(token, id)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reversalOfId").value(id))
+                .andExpect(jsonPath("$.lines[0].accountCode").value("1110"))
+                .andExpect(jsonPath("$.lines[0].credit").value(80.00))
+                .andExpect(jsonPath("$.lines[1].accountCode").value("6110"))
+                .andExpect(jsonPath("$.lines[1].debit").value(80.00))
+                .andReturn().getResponse().getContentAsString();
+        long reversalId = ((Number) JsonPath.read(reversal, "$.id")).longValue();
+
+        // Second reverse of the same entry: 409.
+        reverse(token, id).andExpect(status().isConflict());
+        // Reversing the reversal: 409.
+        reverse(token, reversalId).andExpect(status().isConflict());
+        // Both entries are still there: nothing was deleted.
+        mockMvc.perform(get("/api/journal-entries").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void reversingAnotherUsersEntryIs404() throws Exception {
+        String alice = registerAndLogin();
+        String bob = registerAndLogin();
+        long cash = accountIdByCode(alice, "1110");
+        long sales = accountIdByCode(alice, "6110");
+        long id = createdId(postEntry(alice, TODAY, line(cash, "10", null), line(sales, null, "10")));
+
+        reverse(bob, id).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void accountWithLinesCantGetSubAccounts() throws Exception {
+        String token = registerAndLogin();
+        long cash = accountIdByCode(token, "1110");
+        long sales = accountIdByCode(token, "6110");
+        postEntry(token, TODAY, line(cash, "5", null), line(sales, null, "5")).andExpect(status().isCreated());
+
+        // 1110 now holds a posting, so hanging "1110 0001" under it must be refused.
+        mockMvc.perform(post("/api/accounts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"parentId": %d, "nameEn": "TBC Bank", "nameKa": "თიბისი"}
+                                """.formatted(cash)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Account 1110 already has journal entries, so it can't get sub-accounts."));
+    }
+
     // ---------- helpers ----------
+
+    private ResultActions reverse(String token, long id) throws Exception {
+        return mockMvc.perform(post("/api/journal-entries/" + id + "/reverse")
+                .header("Authorization", "Bearer " + token));
+    }
+
+    private static long createdId(ResultActions created) throws Exception {
+        String body = created.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
 
     private ResultActions postEntry(String token, String date, String... lines) throws Exception {
         String body = """

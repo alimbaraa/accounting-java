@@ -59,6 +59,14 @@
     {
       "key": "tomorrow",
       "value": ""
+    },
+    {
+      "key": "cashCode",
+      "value": ""
+    },
+    {
+      "key": "reversalId",
+      "value": ""
     }
   ],
   "item": [
@@ -115,7 +123,7 @@
           ]
         },
         {
-          "name": "2. Find account ids (1110, 6110, 1100)",
+          "name": "2. Find account ids (cash leaf, 6110, 1100)",
           "request": {
             "method": "GET",
             "header": [],
@@ -140,10 +148,16 @@
                 "exec": [
                   "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
                   "const accounts = pm.response.json();",
+                  "// A leaf is an account that is nobody's parent. Only leaves accept journal lines.",
+                  "const isLeaf = a => !accounts.some(c => c.parentId === a.id);",
                   "const idOf = code => accounts.find(a => a.code === code).id;",
-                  "pm.collectionVariables.set(\"cashId\", idOf(\"1110\"));       // Cash in Local Currency (leaf)",
+                  "// 1110 may have custom sub-accounts (e.g. \"1110 0001\"), so take the first LEAF under 1110.",
+                  "const cash = accounts.find(a => a.code.startsWith(\"1110\") && isLeaf(a));",
+                  "pm.collectionVariables.set(\"cashId\", cash.id);",
+                  "pm.collectionVariables.set(\"cashCode\", cash.code);",
                   "pm.collectionVariables.set(\"salesId\", idOf(\"6110\"));      // Sales Revenue (leaf)",
-                  "pm.collectionVariables.set(\"cashGroupId\", idOf(\"1100\"));  // Cash (parent, has children)"
+                  "pm.collectionVariables.set(\"cashGroupId\", idOf(\"1100\"));  // Cash (parent, has children)",
+                  "console.log(\"Posting cash lines to\", cash.code);"
                 ]
               }
             }
@@ -461,6 +475,153 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Reverse entry (201)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries/{{entryId}}/reverse",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries",
+                "{{entryId}}",
+                "reverse"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"points back to the original\", () => pm.expect(r.reversalOfId).to.eql(Number(pm.collectionVariables.get(\"entryId\"))));",
+                  "pm.test(\"sides swapped: cash is now credited\", () => { pm.expect(r.lines[0].credit).to.eql(150.5); pm.expect(r.lines[0].debit).to.eql(0); });",
+                  "pm.collectionVariables.set(\"reversalId\", r.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Reverse the same entry again (409)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries/{{entryId}}/reverse",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries",
+                "{{entryId}}",
+                "reverse"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"already reversed\", () => pm.expect(pm.response.json().detail).to.include(\"already been reversed\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. Reverse the reversal (409)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries/{{reversalId}}/reverse",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries",
+                "{{reversalId}}",
+                "reverse"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"is itself a reversal\", () => pm.expect(pm.response.json().detail).to.include(\"itself a reversal\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. Sub-account under an account with entries (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/accounts",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"parentId\": {{cashId}},\n  \"nameEn\": \"Should be refused\",\n  \"nameKa\": \"უარი\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"explains why\", () => pm.expect(pm.response.json().detail).to.include(\"already has journal entries\"));"
                 ]
               }
             }

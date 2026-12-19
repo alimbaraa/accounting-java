@@ -1,5 +1,6 @@
 package com.nikoloz.accounting.account;
 
+import com.nikoloz.accounting.journal.JournalLineRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +18,7 @@ public class AccountService {
     private static final int MAX_CODE_LENGTH = 20;  // accounts.code is VARCHAR(20)
 
     private final AccountRepository accountRepository;
+    private final JournalLineRepository journalLineRepository;   // NEW (step 3.8)
 
     @Transactional(readOnly = true)
     public List<AccountResponse> list(Long ownerId) {
@@ -37,6 +39,13 @@ public class AccountService {
         if (parent.getParent() == null || BLOCKED_PARENT_CODES.contains(parent.getCode())) {
             throw new InvalidParentAccountException("Sub-accounts can't be added directly under "
                     + parent.getCode() + ". Choose a more specific account.");
+        }
+
+        // NEW 2b. Leaf-only posting, other direction: if the parent already has journal lines,
+        //         a child would turn it into a parent that holds postings. -> 400
+        if (journalLineRepository.existsByAccountId(parent.getId())) {
+            throw new InvalidParentAccountException("Account " + parent.getCode()
+                    + " already has journal entries, so it can't get sub-accounts.");
         }
 
         // 3. Names: trim spaces, then check siblings. -> 409

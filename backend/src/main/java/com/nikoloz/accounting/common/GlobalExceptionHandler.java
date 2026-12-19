@@ -6,6 +6,7 @@ import com.nikoloz.accounting.account.InvalidParentAccountException;
 import com.nikoloz.accounting.auth.EmailAlreadyExistsException;
 import com.nikoloz.accounting.auth.InvalidCredentialsException;
 import com.nikoloz.accounting.journal.InvalidJournalEntryException;
+import com.nikoloz.accounting.journal.JournalEntryConflictException;
 import com.nikoloz.accounting.journal.JournalEntryNotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -55,6 +56,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidJournalEntryException.class)
     public ProblemDetail handleInvalidJournalEntry(InvalidJournalEntryException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(JournalEntryConflictException.class)
+    public ProblemDetail handleJournalEntryConflict(JournalEntryConflictException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

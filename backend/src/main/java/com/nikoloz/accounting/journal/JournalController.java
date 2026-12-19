@@ -50,6 +50,14 @@ public class JournalController {
         return journalService.get(ownerId(jwt), id);
     }
 
+    // NEW: POST /api/journal-entries/42/reverse -> 201 with the NEW (reversing) entry.
+    // POST, not DELETE or PUT: we create something new; nothing is removed or edited.
+    @PostMapping("/{id}/reverse")
+    @ResponseStatus(HttpStatus.CREATED)
+    public JournalEntryResponse reverse(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        return journalService.reverse(ownerId(jwt), id);
+    }
+
     // The owner always comes from the signed token, never from the request body.
     private static Long ownerId(Jwt jwt) {
         return Long.valueOf(jwt.getSubject());

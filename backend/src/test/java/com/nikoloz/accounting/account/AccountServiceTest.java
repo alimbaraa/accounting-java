@@ -1,6 +1,7 @@
 package com.nikoloz.accounting.account;
 
 import com.nikoloz.accounting.auth.User;
+import com.nikoloz.accounting.journal.JournalLineRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +25,9 @@ class AccountServiceTest {
 
     @Mock
     private AccountRepository accountRepository;     // fake: returns only what we tell it
+
+    @Mock
+    private JournalLineRepository journalLineRepository;  // NEW: answers false unless a test says otherwise
 
     @InjectMocks
     private AccountService accountService;           // real service, built with the fake repo
@@ -153,6 +157,18 @@ class AccountServiceTest {
     }
 
     // ---------- small helpers so each test reads like a sentence ----------
+
+    @Test
+    void parentWithJournalLinesIsRefused() {
+        givenParent(cashLocal1110);
+        when(journalLineRepository.existsByAccountId(12L)).thenReturn(true);
+
+        assertThatThrownBy(() -> accountService.create(OWNER_ID,
+                new CreateAccountRequest(12L, "New bank", "ახალი ბანკი")))
+                .isInstanceOf(InvalidParentAccountException.class)
+                .hasMessageContaining("already has journal entries");
+        verify(accountRepository, never()).save(any());
+    }
 
     private Account account(Long id, String code, Account parent, boolean system) {
         Account a = new Account(owner, code, "Name " + code, "სახელი " + code, AccountType.ASSET, system);

@@ -19,4 +19,7 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
     @EntityGraph(attributePaths = {"lines", "lines.account"})
     List<JournalEntry> findAllByOwnerIdAndEntryDateBetweenOrderByEntryDateDescIdDesc(
             Long ownerId, LocalDate from, LocalDate to);
+
+    // NEW: has some entry already reversed this one? (reversal_of_id = id)
+    boolean existsByReversalOfId(Long reversalOfId);
 }

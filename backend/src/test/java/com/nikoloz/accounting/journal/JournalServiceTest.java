@@ -12,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -167,7 +168,70 @@ class JournalServiceTest {
         verify(journalEntryRepository, never()).save(any());
     }
 
+    // ---------- reverse ----------
+
+    @Test
+    void reverseSwapsSidesAndLinksToOriginal() {
+        JournalEntry original = postedEntry(42L);
+        when(journalEntryRepository.findByIdAndOwnerId(42L, OWNER_ID)).thenReturn(Optional.of(original));
+        when(journalEntryRepository.existsByReversalOfId(42L)).thenReturn(false);
+        givenSaveReturnsItsArgument();
+
+        JournalEntryResponse result = journalService.reverse(OWNER_ID, 42L);
+
+        assertThat(result.reversalOfId()).isEqualTo(42L);
+        assertThat(result.entryDate()).isEqualTo(LocalDate.now());
+        assertThat(result.description()).isEqualTo("Reversal of entry #42: Cash sale");
+        // Original: debit cash 100 / credit revenue 100. Reversal: the other way round.
+        assertThat(result.lines().get(0).accountCode()).isEqualTo("1110");
+        assertThat(result.lines().get(0).debit()).isEqualByComparingTo("0");
+        assertThat(result.lines().get(0).credit()).isEqualByComparingTo("100");
+        assertThat(result.lines().get(1).accountCode()).isEqualTo("6110");
+        assertThat(result.lines().get(1).debit()).isEqualByComparingTo("100");
+        assertThat(result.total()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void reversingTwiceIsRefused() {
+        when(journalEntryRepository.findByIdAndOwnerId(42L, OWNER_ID)).thenReturn(Optional.of(postedEntry(42L)));
+        when(journalEntryRepository.existsByReversalOfId(42L)).thenReturn(true);
+
+        assertThatThrownBy(() -> journalService.reverse(OWNER_ID, 42L))
+                .isInstanceOf(JournalEntryConflictException.class)
+                .hasMessageContaining("already been reversed");
+        verify(journalEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void reversingAReversalIsRefused() {
+        JournalEntry reversal = new JournalEntry(owner, DATE, "Reversal of entry #42: Cash sale", postedEntry(42L));
+        when(journalEntryRepository.findByIdAndOwnerId(43L, OWNER_ID)).thenReturn(Optional.of(reversal));
+
+        assertThatThrownBy(() -> journalService.reverse(OWNER_ID, 43L))
+                .isInstanceOf(JournalEntryConflictException.class)
+                .hasMessageContaining("itself a reversal");
+        verify(journalEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void reversingUnknownOrOtherUsersEntryGives404() {
+        when(journalEntryRepository.findByIdAndOwnerId(999L, OWNER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> journalService.reverse(OWNER_ID, 999L))
+                .isInstanceOf(JournalEntryNotFoundException.class);
+    }
+
     // ---------- helpers ----------
+
+    // A saved entry: debit 1110 Cash 100, credit 6110 Revenue 100. The id is set by hand
+    // with ReflectionTestUtils, because JournalEntry has no setters (on purpose).
+    private JournalEntry postedEntry(Long id) {
+        JournalEntry entry = new JournalEntry(owner, DATE, "Cash sale", null);
+        entry.addLine(cash, new BigDecimal("100.00"), new BigDecimal("0.00"));
+        entry.addLine(revenue, new BigDecimal("0.00"), new BigDecimal("100.00"));
+        ReflectionTestUtils.setField(entry, "id", id);
+        return entry;
+    }
 
     private Account account(Long id, String code, AccountType type) {
         Account a = new Account(owner, code, "Name " + code, "სახელი " + code, type, true);

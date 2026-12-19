@@ -19,6 +19,7 @@ public class JournalService {
     // Used when the client leaves out "from" or "to": wide enough to mean "no limit".
     private static final LocalDate EARLIEST = LocalDate.of(1900, 1, 1);
     private static final LocalDate LATEST = LocalDate.of(9999, 12, 31);
+    private static final int MAX_DESCRIPTION = 500;   // journal_entries.description is VARCHAR(500)
 
     private final JournalEntryRepository journalEntryRepository;
     private final AccountRepository accountRepository;
@@ -98,6 +99,41 @@ public class JournalService {
         return journalEntryRepository.findByIdAndOwnerId(id, ownerId)
                 .map(JournalEntryResponse::from)
                 .orElseThrow(() -> new JournalEntryNotFoundException(id));
+    }
+
+    // NEW: cancel an entry by posting its mirror image. The original is never changed or deleted.
+    @Transactional
+    public JournalEntryResponse reverse(Long ownerId, Long id) {
+        // 1. Must exist and be ours. -> 404
+        JournalEntry original = journalEntryRepository.findByIdAndOwnerId(id, ownerId)
+                .orElseThrow(() -> new JournalEntryNotFoundException(id));
+
+        // 2. A reversal can't be reversed (your answer to question 3). -> 409
+        if (original.getReversalOf() != null) {
+            throw new JournalEntryConflictException("Entry " + id
+                    + " is itself a reversal and can't be reversed. Post a new, correct entry instead.");
+        }
+
+        // 3. Only once. The UNIQUE constraint on reversal_of_id also guards this,
+        //    but checking first gives a clear message instead of a generic one. -> 409
+        if (journalEntryRepository.existsByReversalOfId(id)) {
+            throw new JournalEntryConflictException("Entry " + id + " has already been reversed.");
+        }
+
+        // 4. Same owner, dated today (the day the correction is made), linked to the original.
+        String description = "Reversal of entry #" + id + ": " + original.getDescription();
+        if (description.length() > MAX_DESCRIPTION) {
+            description = description.substring(0, MAX_DESCRIPTION);
+        }
+        JournalEntry reversal = new JournalEntry(original.getOwner(), LocalDate.now(), description, original);
+
+        // 5. Same accounts, same amounts, sides swapped: debit becomes credit and vice versa.
+        //    Original + reversal add up to zero on every account.
+        for (JournalLine line : original.getLines()) {
+            reversal.addLine(line.getAccount(), line.getCredit(), line.getDebit());
+        }
+
+        return JournalEntryResponse.from(journalEntryRepository.save(reversal));
     }
 
     // A missing side counts as 0. setScale(2) turns 100 into 100.00, so the response always
