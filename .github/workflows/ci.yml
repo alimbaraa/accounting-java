@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  backend:                      # one job; later "frontend" and "deploy" jobs go next to it
+  backend:                      # the two jobs run at the same time, each on its own VM
     runs-on: ubuntu-latest      # a fresh Linux VM from GitHub, thrown away afterwards
     defaults:
       run:
@@ -35,3 +35,35 @@ jobs:
       #    Testcontainers works here because GitHub's Linux VMs have Docker built in.
       - name: Build and test
         run: ./mvnw -B verify
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend  # every "run:" command starts inside frontend/
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Install Node.js 26 (the current LTS) and cache npm's downloads.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # npm ci installs exactly the versions in package-lock.json, and never changes it.
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # Vitest: unit tests for the helpers and page tests in a fake browser (jsdom).
+      # The backend is faked inside each test, so no server or database is needed.
+      - name: Test
+        run: npm test
+
+      # tsc type-checks every file, then Vite builds the production bundle into dist/.
+      - name: Build
+        run: npm run build

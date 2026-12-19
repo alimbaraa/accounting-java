@@ -4,6 +4,8 @@
 
 A multi-user double-entry accounting web application built around the Georgian chart of accounts (206 accounts, English and Georgian names). This is a rebuild of an earlier Python/FastAPI version, focused on clean engineering: Flyway migrations, correct money handling, tests, and Docker.
 
+![Dashboard with the year's profit, total assets, liabilities and equity, and income and expenses by month](docs/screenshots/dashboard.png)
+
 ## Status
 
 Work in progress. Done so far:
@@ -16,8 +18,9 @@ Work in progress. Done so far:
 - Reports: trial balance, general ledger, income statement and balance sheet, with parent accounts rolled up by a recursive SQL query
 - Global error handling with `ProblemDetail`, including field-level validation errors
 - Unit tests (JUnit 5, Mockito) and integration tests against a real PostgreSQL (Testcontainers), run on every push by GitHub Actions
+- React frontend: dashboard, chart of accounts, journal, entry form and all four reports, with account names in English or Georgian (see [Frontend](#frontend))
 
-Planned: React frontend, deployment, security hardening.
+Planned: deployment (Docker), security hardening.
 
 ## Tech stack
 
@@ -26,11 +29,12 @@ Planned: React frontend, deployment, security hardening.
 - Maven
 - JUnit 5, Mockito, AssertJ, Testcontainers
 - GitHub Actions (CI)
-- React + TypeScript + Vite (frontend not started yet)
+- React 19, TypeScript, Vite 8, React Router (no UI library, plain CSS)
+- Vitest, React Testing Library
 
 ## Running locally
 
-Prerequisites: JDK 21, Docker Desktop, Windows PowerShell.
+Prerequisites: JDK 21, Docker Desktop, Node.js 22.22 or newer (CI uses 26), Windows PowerShell.
 
 ### 1. Create the secrets (one time)
 
@@ -65,6 +69,18 @@ cd backend
 
 The API runs on http://localhost:8080. Flyway creates the schema on first start.
 
+### 4. Start the frontend
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 and register a user. The dev server forwards every `/api` request to the backend on port 8080, so the browser talks to a single origin and the backend needs no CORS settings.
+
 ## Running the tests
 
 Docker Desktop must be running: the tests start their own throwaway PostgreSQL container, so they never touch your local data and need no secrets.
@@ -72,6 +88,13 @@ Docker Desktop must be running: the tests start their own throwaway PostgreSQL c
 ```powershell
 cd backend
 .\mvnw.cmd test
+```
+
+The frontend tests need neither the backend nor a browser: each test fakes the API it calls and renders the pages in jsdom.
+
+```powershell
+cd frontend
+npm test
 ```
 
 ## API (so far)
@@ -130,6 +153,48 @@ All reports are read-only, computed from journal lines on every request (no stor
 ### Trying it in Postman
 
 Import `postman/accounting-java-journal.postman_collection.json` and run the "Journal entries" folder, then the "Reports" folder, with the Collection Runner. The requests log in, find the account ids, and check every rule above with Postman tests; the Reports folder also checks that the reports agree with each other (ledger closing = trial balance, balance sheet profit = income statement profit). The collection uses a local test user (`nikoloz@test.com` / `password123`); register that user first, or change the login request.
+
+## Frontend
+
+A React single-page app in `frontend/` that uses only the API above.
+
+- **Dashboard:** net profit for the year, total assets, liabilities and equity, a check that Assets = Liabilities + Equity, income and expenses by month (a bar chart with a table view), and the latest entries.
+- **Chart of accounts:** the full tree with balances, search by code or name in English or Georgian, filters by type, and a dialog that adds a sub-account and shows the code it will get (`1210 0001`).
+- **Journal:** all entries with date filters, search by description, entry number or account, and CSV export. An entry's page shows its lines and offers "Reverse" (after a confirmation) and "Copy as new".
+- **New entry:** an account picker that works from the keyboard and only offers accounts you can post to, live debit and credit totals, a "Fill in the difference" button, and Ctrl+Enter to post. Errors from the server appear next to the line they belong to.
+- **Reports:** trial balance, general ledger, income statement and balance sheet, with date presets, how many levels of the tree to show, CSV export and a print layout.
+- **English or Georgian:** a switch in the top bar shows every account name in English (`nameEn`) or Georgian (`nameKa`).
+- **Phones:** tables and the entry form rearrange themselves on narrow screens.
+
+| New journal entry | Chart of accounts |
+|---|---|
+| ![The new entry form with a sale on credit and 18% VAT, balanced](docs/screenshots/new-entry.png) | ![The chart of accounts tree with two custom bank accounts under 1210](docs/screenshots/accounts.png) |
+| **General ledger** | **Balance sheet** |
+| ![The general ledger of a bank account with opening, running and closing balances](docs/screenshots/general-ledger.png) | ![The balance sheet with assets on the left and liabilities and equity on the right](docs/screenshots/balance-sheet.png) |
+
+<p align="center"><img src="docs/screenshots/mobile.png" width="640" alt="The dashboard and the new entry form on a phone"></p>
+
+The screenshots show a made-up company with a year of entries.
+
+### How the frontend works
+
+- **Money is never a JavaScript float.** In JavaScript `0.1 + 0.2` is `0.30000000000000004`, so the API client reads every decimal number in a response as a string (`src/lib/json.ts`), all sums are done in whole tetri (1/100 of a lari) with `BigInt` (`src/lib/money.ts`), and amounts go back to the API as strings such as `"150.50"`, which Jackson reads straight into a `BigDecimal`. The entry form also accepts a Georgian decimal comma: `1 234,5` is posted as `"1234.50"`.
+- **Login:** the JWT is kept in `localStorage`. The app reads the token's expiry time and logs out by itself when it runs out or when the API answers 401, and after logging in again you are back on the page you were on. Logging out in one tab logs out the other tabs too. An httpOnly cookie would protect the token better against XSS; that change is part of the planned security hardening.
+- **No CORS:** in development Vite forwards `/api` to `localhost:8080`, and in production a reverse proxy will do the same, so the app and the API always share one origin.
+- **Few dependencies:** at run time only React and React Router. The HTTP client is a small `fetch` wrapper (`src/api/client.ts`) that adds the token and turns `ProblemDetail` errors, including field errors such as `lines[1].credit`, into messages. The styles are plain CSS with custom properties, and the chart is hand-written SVG.
+- **Accessibility:** every field has a label, errors are linked to their fields and the first one gets focus after a failed submit, the account picker follows the ARIA combobox pattern, and dialogs are native `<dialog>` elements.
+- **Tests:** 100 Vitest tests. Unit tests cover parsing and formatting money, dates, the account tree, CSV and the form rules. Page tests render whole screens with React Testing Library against a fake API, for example that `1 234,5` is posted as `"1234.50"`, that the picker offers only accounts you can post to, and that the app logs out when the server stops accepting the token. GitHub Actions runs lint, the tests and a production build on every push.
+
+```
+frontend/src
+├── api/          fetch wrapper, endpoint paths, response types
+├── auth/         token storage, login state, route guard
+├── components/   layout, account picker, dialog, toasts, form fields
+├── i18n/         English/Georgian switch for account names
+├── lib/          money, dates, CSV, tree and chart helpers
+├── pages/        one file or folder per screen
+└── test/         test setup, fixtures and helpers
+```
 
 ## Design notes
 
