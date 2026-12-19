@@ -5,6 +5,8 @@ import com.nikoloz.accounting.account.DuplicateAccountNameException;
 import com.nikoloz.accounting.account.InvalidParentAccountException;
 import com.nikoloz.accounting.auth.EmailAlreadyExistsException;
 import com.nikoloz.accounting.auth.InvalidCredentialsException;
+import com.nikoloz.accounting.journal.InvalidJournalEntryException;
+import com.nikoloz.accounting.journal.JournalEntryNotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -43,6 +45,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DuplicateAccountNameException.class)
     public ProblemDetail handleDuplicateName(DuplicateAccountNameException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(JournalEntryNotFoundException.class)
+    public ProblemDetail handleJournalEntryNotFound(JournalEntryNotFoundException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(InvalidJournalEntryException.class)
+    public ProblemDetail handleInvalidJournalEntry(InvalidJournalEntryException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

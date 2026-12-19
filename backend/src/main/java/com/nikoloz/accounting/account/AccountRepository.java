@@ -20,4 +20,7 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
     boolean existsByOwnerIdAndParentIdAndNameEnIgnoreCase(Long ownerId, Long parentId, String nameEn);
 
     boolean existsByOwnerIdAndParentIdAndNameKaIgnoreCase(Long ownerId, Long parentId, String nameKa);
+
+    // NEW (journal): does this account have children? Only leaf accounts may receive journal lines.
+    boolean existsByParentId(Long parentId);
 }

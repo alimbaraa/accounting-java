@@ -1,0 +1,472 @@
+{
+  "info": {
+    "name": "Accounting-java - Journal entries",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Journal entry requests. Run them in order (or with the Collection Runner): 1 logs in and saves the token, 2 finds the account ids, the rest use them."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// today and tomorrow in YOUR local time zone, as 2026-12-19",
+          "const pad = n => String(n).padStart(2, '0');",
+          "const fmt = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;",
+          "const now = new Date();",
+          "const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);",
+          "pm.collectionVariables.set('today', fmt(now));",
+          "pm.collectionVariables.set('tomorrow', fmt(tomorrow));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "cashId",
+      "value": ""
+    },
+    {
+      "key": "salesId",
+      "value": ""
+    },
+    {
+      "key": "cashGroupId",
+      "value": ""
+    },
+    {
+      "key": "entryId",
+      "value": ""
+    },
+    {
+      "key": "today",
+      "value": ""
+    },
+    {
+      "key": "tomorrow",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Journal entries",
+      "item": [
+        {
+          "name": "1. Login (saves token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/auth/login",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"nikoloz@test.com\",\n  \"password\": \"password123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"token\", pm.response.json().accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Find account ids (1110, 6110, 1100)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/accounts",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "accounts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "const accounts = pm.response.json();",
+                  "const idOf = code => accounts.find(a => a.code === code).id;",
+                  "pm.collectionVariables.set(\"cashId\", idOf(\"1110\"));       // Cash in Local Currency (leaf)",
+                  "pm.collectionVariables.set(\"salesId\", idOf(\"6110\"));      // Sales Revenue (leaf)",
+                  "pm.collectionVariables.set(\"cashGroupId\", idOf(\"1100\"));  // Cash (parent, has children)"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Create entry - balanced (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entryDate\": \"{{today}}\",\n  \"description\": \"Cash sale\",\n  \"lines\": [\n    { \"accountId\": {{cashId}}, \"debit\": 150.50 },\n    { \"accountId\": {{salesId}}, \"credit\": 150.50 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"201 Created\", () => pm.response.to.have.status(201));",
+                  "const e = pm.response.json();",
+                  "pm.test(\"2 lines, total 150.50\", () => { pm.expect(e.lines.length).to.eql(2); pm.expect(e.total).to.eql(150.5); });",
+                  "pm.collectionVariables.set(\"entryId\", e.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Create entry - unbalanced (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entryDate\": \"{{today}}\",\n  \"description\": \"Unbalanced\",\n  \"lines\": [\n    { \"accountId\": {{cashId}}, \"debit\": 100 },\n    { \"accountId\": {{salesId}}, \"credit\": 90 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"explains the difference\", () => pm.expect(pm.response.json().detail).to.include(\"must equal\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Create entry - parent account (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entryDate\": \"{{today}}\",\n  \"description\": \"Posting to 1100\",\n  \"lines\": [\n    { \"accountId\": {{cashGroupId}}, \"debit\": 100 },\n    { \"accountId\": {{salesId}}, \"credit\": 100 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"names the parent\", () => pm.expect(pm.response.json().detail).to.include(\"1100 has sub-accounts\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Create entry - future date (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"entryDate\": \"{{tomorrow}}\",\n  \"description\": \"Tomorrow\",\n  \"lines\": [\n    { \"accountId\": {{cashId}}, \"debit\": 100 },\n    { \"accountId\": {{salesId}}, \"credit\": 100 }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"entryDate field error\", () => pm.expect(pm.response.json().errors).to.have.property(\"entryDate\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. List entries (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"newest first\", () => { const l = pm.response.json(); for (let i = 1; i < l.length; i++) pm.expect(l[i-1].entryDate >= l[i].entryDate).to.be.true; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. List entries - only today (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries?from={{today}}&to={{today}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{today}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{today}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"all dated today\", () => pm.response.json().forEach(e => pm.expect(e.entryDate).to.eql(pm.variables.get(\"today\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. Get entry by id (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries/{{entryId}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries",
+                "{{entryId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"same id\", () => pm.expect(pm.response.json().id).to.eql(Number(pm.collectionVariables.get(\"entryId\"))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Get entry - unknown id (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/api/journal-entries/999999",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "api",
+                "journal-entries",
+                "999999"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
