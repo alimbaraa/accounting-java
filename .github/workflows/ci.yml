@@ -1,0 +1,37 @@
+# GitHub reads every .yml file in .github/workflows/ and runs it as a "workflow".
+name: CI
+
+# WHEN to run: every push to main, and every pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: this workflow only needs to READ the code, nothing else.
+permissions:
+  contents: read
+
+jobs:
+  backend:                      # one job; later "frontend" and "deploy" jobs go next to it
+    runs-on: ubuntu-latest      # a fresh Linux VM from GitHub, thrown away afterwards
+    defaults:
+      run:
+        working-directory: backend   # every "run:" command starts inside backend/
+
+    steps:
+      # 1. Download your repository onto the VM.
+      - uses: actions/checkout@v7
+
+      # 2. Install Java 21 (Temurin, the same JDK you use) and cache Maven's
+      #    downloads, so the next runs don't fetch every library again.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # 3. Compile, run ALL tests, package the jar. If any test fails, the job fails.
+      #    -B = batch mode: plain logs without progress bars.
+      #    Testcontainers works here because GitHub's Linux VMs have Docker built in.
+      - name: Build and test
+        run: ./mvnw -B verify
